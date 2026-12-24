@@ -11,18 +11,20 @@ NUMBERS = ["cost", "hour", "earlier_ads", "earlier_clicks",
 FEATURES = CATEGORIES + NUMBERS
 
 
-def load_clicks():
-    """User history counts only EARLIER rows (1 PRECEDING), never later ones."""
-    df = duckdb.sql("""
+def load_clicks(path="data/sample.parquet"):
+    """User history counts only EARLIER rows (1 PRECEDING), never later ones.
+    The fixed row order makes every run give the same result."""
+    df = duckdb.sql(f"""
         SELECT * FROM (
             SELECT *,
                    (timestamp % 86400) // 3600 AS hour,
                    count(*) OVER past AS earlier_ads,
                    coalesce(sum(click) OVER past, 0) AS earlier_clicks
-            FROM 'data/sample.parquet'
-            WINDOW past AS (PARTITION BY uid ORDER BY timestamp
+            FROM '{path}'
+            WINDOW past AS (PARTITION BY uid ORDER BY timestamp, campaign, cost
                             ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
         ) WHERE click = 1
+        ORDER BY timestamp, uid, campaign, cost
     """).df()
     seconds = df["time_since_last_click"]
     df["clicked_before"] = (seconds >= 0).astype(int)
@@ -40,9 +42,12 @@ def split_by_time(df):
 
 def encode_categories(train, *others, min_clicks=50):
     """Number the common values, learned from training only. 0 = rare or never seen."""
+    all_codes = {}
     for col in CATEGORIES:
         counts = train[col].value_counts()
         common = counts[counts >= min_clicks].index
-        codes = {value: i + 1 for i, value in enumerate(common)}
+        codes = {int(value): i + 1 for i, value in enumerate(common)}
         for part in (train, *others):
             part[col] = part[col].map(codes).fillna(0).astype(int)
+        all_codes[col] = codes
+    return all_codes
